@@ -1,0 +1,83 @@
+#!/bin/bash
+set -euo pipefail
+
+CONFIG_DIR="/usr/local/bin/unixdev-pri"
+CONFIG_FILE="${CONFIG_DIR}/unixdev.conf"
+
+if ! command -v whiptail >/dev/null 2>&1; then
+    echo "[ERROR] whiptail is not installed. Run: sudo apt update && sudo apt install -y whiptail"
+    exit 1
+fi
+
+select_distro() {
+    local current="${1:-Debian}"
+    whiptail --title "UnixDev Setup - Default Distro" \
+        --default-item "$current" \
+        --menu "Choose the default distro for first-time devinit (current: $current):" 22 76 12 \
+        "Debian" "Official Debian stable container" \
+        "Ubuntu" "Official Ubuntu LTS container" \
+        "Fedora" "Official Fedora container" \
+        "Arch Linux" "Official Arch Linux rolling release" \
+        "Alpine" "Official Alpine Linux container" \
+        "Rocky Linux" "Official Rocky Linux 9 container" \
+        "openSUSE" "openSUSE Tumbleweed container" \
+        "Kali" "Official Kali Linux rolling container" \
+        "Void" "Official Void Linux container" \
+        "NixOS" "Official NixOS container" \
+        3>&1 1>&2 2>&3
+}
+
+select_host_networking() {
+    local current="${1:-false}"
+    local default_no=""
+    if [ "$current" != "true" ]; then
+        default_no="--defaultno"
+    fi
+
+    if whiptail --title "UnixDev Setup - Host Networking" $default_no \
+        --yesno "Enable host networking (--network host) by default for UnixDev containers?" 10 70; then
+        printf 'true\n'
+    else
+        printf 'false\n'
+    fi
+}
+
+select_apt_packages() {
+    local current="${1:-sudo nano curl git tree ca-certificates}"
+    whiptail --title "UnixDev Setup - APT Packages" \
+        --inputbox "Enter space-separated APT packages to install by default:" 10 76 "$current" \
+        3>&1 1>&2 2>&3
+}
+
+write_config() {
+    local distro="$1"
+    local host_net="$2"
+    local packages="$3"
+    local tmp_file
+
+    mkdir -p "$CONFIG_DIR"
+    tmp_file=$(mktemp "${CONFIG_FILE}.XXXXXX")
+
+    {
+        printf '# UnixDev configuration\n'
+        printf 'DEFAULT_DISTRO=%q\n' "$distro"
+        printf 'HOST_NETWORKING=%q\n' "$host_net"
+        printf 'APT_PACKAGES=%q\n' "$packages"
+    } > "$tmp_file"
+
+    chmod 0644 "$tmp_file"
+    mv -f "$tmp_file" "$CONFIG_FILE"
+}
+
+main() {
+    local distro host_net packages
+
+    distro=$(select_distro "Debian") || { echo "[INFO] Setup cancelled."; exit 1; }
+    host_net=$(select_host_networking "false") || { echo "[INFO] Setup cancelled."; exit 1; }
+    packages=$(select_apt_packages "sudo nano curl git tree ca-certificates") || { echo "[INFO] Setup cancelled."; exit 1; }
+
+    write_config "$distro" "$host_net" "$packages"
+    echo "[INFO] Saved configuration to $CONFIG_FILE"
+}
+
+main "$@"

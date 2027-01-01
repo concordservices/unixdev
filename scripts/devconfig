@@ -1,0 +1,114 @@
+#!/bin/bash
+set -euo pipefail
+
+CONFIG_DIR="/usr/local/bin/unixdev-pri"
+CONFIG_FILE="${CONFIG_DIR}/unixdev.conf"
+
+DEFAULT_DISTRO="Debian"
+HOST_NETWORKING="false"
+APT_PACKAGES="sudo nano curl git tree ca-certificates"
+
+if ! command -v whiptail >/dev/null 2>&1; then
+    echo "[ERROR] whiptail is not installed. Run: sudo apt update && sudo apt install -y whiptail"
+    exit 1
+fi
+
+load_config() {
+    if [ -f "$CONFIG_FILE" ]; then
+        # shellcheck disable=SC1090
+        source "$CONFIG_FILE"
+    fi
+}
+
+select_distro() {
+    whiptail --title "UnixDev Config - Default Distro" \
+        --default-item "$DEFAULT_DISTRO" \
+        --menu "Select default distro for first-time devinit:" 22 76 12 \
+        "Debian" "Official Debian stable container" \
+        "Ubuntu" "Official Ubuntu LTS container" \
+        "Fedora" "Official Fedora container" \
+        "Arch Linux" "Official Arch Linux rolling release" \
+        "Alpine" "Official Alpine Linux container" \
+        "Rocky Linux" "Official Rocky Linux 9 container" \
+        "openSUSE" "openSUSE Tumbleweed container" \
+        "Kali" "Official Kali Linux rolling container" \
+        "Void" "Official Void Linux container" \
+        "NixOS" "Official NixOS container" \
+        3>&1 1>&2 2>&3
+}
+
+select_host_networking() {
+    local default_no=""
+    if [ "$HOST_NETWORKING" != "true" ]; then
+        default_no="--defaultno"
+    fi
+
+    if whiptail --title "UnixDev Config - Host Networking" $default_no \
+        --yesno "Enable host networking (--network host) for UnixDev containers?" 10 70; then
+        printf 'true\n'
+    else
+        printf 'false\n'
+    fi
+}
+
+select_apt_packages() {
+    whiptail --title "UnixDev Config - APT Packages" \
+        --inputbox "Edit space-separated APT packages:" 10 76 "$APT_PACKAGES" \
+        3>&1 1>&2 2>&3
+}
+
+write_config() {
+    local tmp_file
+
+    mkdir -p "$CONFIG_DIR"
+    tmp_file=$(mktemp "${CONFIG_FILE}.XXXXXX")
+
+    {
+        printf '# UnixDev configuration\n'
+        printf 'DEFAULT_DISTRO=%q\n' "$DEFAULT_DISTRO"
+        printf 'HOST_NETWORKING=%q\n' "$HOST_NETWORKING"
+        printf 'APT_PACKAGES=%q\n' "$APT_PACKAGES"
+    } > "$tmp_file"
+
+    chmod 0644 "$tmp_file"
+    mv -f "$tmp_file" "$CONFIG_FILE"
+}
+
+main() {
+    load_config
+
+    while true; do
+        local choice
+        choice=$(whiptail --title "UnixDev Configuration" \
+            --menu "Current file: $CONFIG_FILE" 16 78 6 \
+            "1" "Default distro: $DEFAULT_DISTRO" \
+            "2" "Host networking: $HOST_NETWORKING" \
+            "3" "APT packages: $APT_PACKAGES" \
+            "4" "Save and exit" \
+            "5" "Exit without saving" \
+            3>&1 1>&2 2>&3) || exit 0
+
+        case "$choice" in
+            1)
+                DEFAULT_DISTRO=$(select_distro) || true
+                ;;
+            2)
+                HOST_NETWORKING=$(select_host_networking) || true
+                ;;
+            3)
+                APT_PACKAGES=$(select_apt_packages) || true
+                ;;
+            4)
+                write_config
+                echo "[INFO] Updated $CONFIG_FILE"
+                exit 0
+                ;;
+            5)
+                echo "[INFO] Changes discarded."
+                exit 0
+                ;;
+        esac
+    done
+}
+
+main "$@"
