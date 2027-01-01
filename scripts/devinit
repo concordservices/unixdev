@@ -1,0 +1,286 @@
+#!/bin/bash
+set -euo pipefail
+
+echo "[INFO] Loading components..."
+echo "[INFO] Username set to ${USER:-unknown}"
+echo "Welcome to UnixDev!"
+
+if ! command -v docker &> /dev/null; then
+    echo "[ERROR] Docker is not installed. Run: sudo apt update && sudo apt install -y docker.io"
+    exit 1
+fi
+
+if ! docker info &> /dev/null; then
+    echo "[ERROR] Cannot connect to Docker. Ensure your user is in the docker group."
+    exit 1
+fi
+
+if ! command -v whiptail &> /dev/null; then
+    sudo apt install -y whiptail
+    exit 1
+fi
+
+CONTAINER_NAME="unixdev-active"
+STATE_DIR=$(mktemp -d /tmp/unixdev-state.XXXXXX)
+SWITCH_FILE="$STATE_DIR/switch_requested"
+CURRENT_IMAGE=""
+
+cleanup() {
+    rm -rf "$STATE_DIR"
+}
+trap cleanup EXIT
+
+select_distro() {
+    CHOICE=$(whiptail --title "UnixDev Container Launcher" \
+        --menu "Use Up/Down arrow keys to choose a Linux distro and press Enter:" 24 76 15 \
+        "Debian" "Official Debian stable container" \
+        "Ubuntu" "Official Ubuntu LTS container" \
+        "Kubuntu" "Ubuntu-based (uses Ubuntu base image)" \
+        "Xubuntu" "Ubuntu-based (uses Ubuntu base image)" \
+        "Lubuntu" "Ubuntu-based (uses Ubuntu base image)" \
+        "Ubuntu MATE" "Ubuntu-based (uses Ubuntu base image)" \
+        "Edubuntu" "Ubuntu-based (uses Ubuntu base image)" \
+        "Linux Mint" "Ubuntu-based (uses Ubuntu base image)" \
+        "Pop!_OS" "Ubuntu-based (uses Ubuntu base image)" \
+        "Zorin OS" "Ubuntu-based (uses Ubuntu base image)" \
+        "elementary OS" "Ubuntu-based (uses Ubuntu base image)" \
+        "MX Linux" "Debian-based (uses Debian base image)" \
+        "antiX" "Debian-based (uses Debian base image)" \
+        "Devuan" "Init-freedom Debian fork (dyne/devuan)" \
+        "Peppermint OS" "Debian-based (uses Debian base image)" \
+        "BunsenLabs" "Debian-based (uses Debian base image)" \
+        "Bodhi Linux" "Ubuntu-based (uses Ubuntu base image)" \
+        "deepin" "Debian-based (uses Debian base image)" \
+        "KDE neon" "Ubuntu-based (uses Ubuntu base image)" \
+        "PureOS" "Debian-based (uses Debian base image)" \
+        "Raspberry Pi OS" "Debian-based (uses Debian base image)" \
+        "Emmabuntus" "Debian-based (uses Debian base image)" \
+        "Q4OS" "Debian-based (uses Debian base image)" \
+        "SolydXK" "Debian-based (uses Debian base image)" \
+        "Parsix" "Debian-based (uses Debian base image)" \
+        "PelicanHPC" "Debian-based (uses Debian base image)" \
+        "Nitrux" "Debian-based (uses Debian base image)" \
+        "RHEL" "Red Hat Universal Base Image (ubi9)" \
+        "Fedora" "Official Fedora container" \
+        "CentOS" "CentOS Stream 9 container" \
+        "CentOS Stream" "Official CentOS Stream 9 container" \
+        "Rocky Linux" "Official Rocky Linux 9 container" \
+        "AlmaLinux" "Official AlmaLinux 9 container" \
+        "Oracle Linux" "Official Oracle Linux 9 container" \
+        "CloudLinux" "RHEL-compatible (uses AlmaLinux 9 base)" \
+        "openSUSE" "openSUSE Tumbleweed container" \
+        "Mageia" "Official Mageia container" \
+        "PCLinuxOS" "RPM-based (uses Fedora base image)" \
+        "Bazzite" "Fedora Atomic-based (uses Fedora base)" \
+        "Bluefin" "Fedora Atomic-based (uses Fedora base)" \
+        "Aurora" "Fedora Atomic-based (uses Fedora base)" \
+        "Arch Linux" "Official Arch Linux rolling release" \
+        "EndeavourOS" "Arch-based (uses Arch Linux base)" \
+        "Manjaro" "Manjaro Linux container" \
+        "CachyOS" "Arch-based (uses Arch Linux base)" \
+        "Artix" "Arch-based (uses Arch Linux base)" \
+        "Gentoo" "Official Gentoo Stage3 container" \
+        "Slackware" "Slackware container (vbatts/slackware)" \
+        "NixOS" "Official NixOS container (nixos/nix)" \
+        "Alpine" "Official Alpine Linux container" \
+        "Void" "Official Void Linux container" \
+        "Kali" "Official Kali Linux rolling container" \
+        "Parrot" "Official Parrot Security container" \
+        "Tails" "Debian live-USB OS (uses Debian base)" \
+        "Qubes" "Xen hypervisor OS (uses Fedora base)" \
+        "Trisquel" "Ubuntu-based FSF distro (uses Ubuntu base)" \
+        3>&1 1>&2 2>&3) || return 1
+    return 0
+}
+
+resolve_base_image() {
+    local choice="$1"
+    PKG_TYPE="apt"
+    case "$choice" in
+        "Debian"|"MX Linux"|"antiX"|"Peppermint OS"|"BunsenLabs"|"deepin"|"PureOS"|"Raspberry Pi OS"|"Emmabuntus"|"Q4OS"|"SolydXK"|"Parsix"|"PelicanHPC"|"Nitrux"|"Tails")
+            BASE_IMAGE="debian:bookworm"
+            ;;
+        "Devuan")
+            BASE_IMAGE="dyne/devuan:daedalus"
+            ;;
+        "Ubuntu"|"Kubuntu"|"Xubuntu"|"Lubuntu"|"Ubuntu MATE"|"Edubuntu"|"Linux Mint"|"Pop!_OS"|"Zorin OS"|"elementary OS"|"Bodhi Linux"|"KDE neon"|"Trisquel")
+            BASE_IMAGE="ubuntu:24.04"
+            ;;
+        "Kali")
+            BASE_IMAGE="kalilinux/kali-rolling"
+            ;;
+        "Parrot")
+            BASE_IMAGE="parrotsec/core"
+            ;;
+        "RHEL")
+            BASE_IMAGE="redhat/ubi9"
+            PKG_TYPE="dnf"
+            ;;
+        "Fedora"|"PCLinuxOS"|"Bazzite"|"Bluefin"|"Aurora"|"Qubes")
+            BASE_IMAGE="fedora:latest"
+            PKG_TYPE="dnf"
+            ;;
+        "CentOS"|"CentOS Stream")
+            BASE_IMAGE="quay.io/centos/centos:stream9"
+            PKG_TYPE="dnf"
+            ;;
+        "Rocky Linux")
+            BASE_IMAGE="rockylinux:9"
+            PKG_TYPE="dnf"
+            ;;
+        "AlmaLinux"|"CloudLinux")
+            BASE_IMAGE="almalinux:9"
+            PKG_TYPE="dnf"
+            ;;
+        "Oracle Linux")
+            BASE_IMAGE="oraclelinux:9"
+            PKG_TYPE="dnf"
+            ;;
+        "Mageia")
+            BASE_IMAGE="mageia:latest"
+            PKG_TYPE="dnf"
+            ;;
+        "openSUSE")
+            BASE_IMAGE="opensuse/tumbleweed"
+            PKG_TYPE="zypper"
+            ;;
+        "Arch Linux"|"EndeavourOS"|"CachyOS"|"Artix")
+            BASE_IMAGE="archlinux:latest"
+            PKG_TYPE="pacman"
+            ;;
+        "Manjaro")
+            BASE_IMAGE="manjarolinux/base"
+            PKG_TYPE="pacman"
+            ;;
+        "Alpine")
+            BASE_IMAGE="alpine:latest"
+            PKG_TYPE="apk"
+            ;;
+        "Void")
+            BASE_IMAGE="voidlinux/voidlinux"
+            PKG_TYPE="xbps"
+            ;;
+        "Gentoo")
+            BASE_IMAGE="gentoo/stage3:latest"
+            PKG_TYPE="none"
+            ;;
+        "Slackware")
+            BASE_IMAGE="vbatts/slackware:latest"
+            PKG_TYPE="none"
+            ;;
+        "NixOS")
+            BASE_IMAGE="nixos/nix:latest"
+            PKG_TYPE="none"
+            ;;
+        *)
+            BASE_IMAGE="debian:bookworm"
+            PKG_TYPE="apt"
+            ;;
+    esac
+}
+
+# Main session loop
+while true; do
+    rm -f "$SWITCH_FILE"
+
+    if docker container inspect "$CONTAINER_NAME" &> /dev/null; then
+        SAVED_IMAGE=$(docker inspect --format='{{.Config.Image}}' "$CONTAINER_NAME")
+        CURRENT_IMAGE="$SAVED_IMAGE"
+        echo "[INFO] Found saved UnixDev container ($SAVED_IMAGE). Resuming..."
+        echo "[INFO] Type 'exit' to save & leave, or 'devswitch' inside the shell to wipe & pick a new distro."
+
+        docker start -ai "$CONTAINER_NAME" || true
+    else
+        if ! select_distro; then
+            echo "[INFO] Selection cancelled. Exiting UnixDev."
+            exit 0
+        fi
+
+        if [ -n "$CURRENT_IMAGE" ]; then
+            echo "[INFO] Removing previous custom image ($CURRENT_IMAGE) if unused..."
+            docker rmi "$CURRENT_IMAGE" &> /dev/null || true
+        fi
+
+        resolve_base_image "$CHOICE"
+        SAFE_TAG=$(printf '%s' "$CHOICE" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9')
+        CUSTOM_IMAGE="unixdev-${SAFE_TAG}:latest"
+        CURRENT_IMAGE="$CUSTOM_IMAGE"
+
+        echo "[INFO] Selected: $CHOICE (Base: $BASE_IMAGE)"
+
+        if ! docker image inspect "$CUSTOM_IMAGE" &> /dev/null; then
+            echo "[INFO] Setting up $CHOICE: Pulling and preloading tools..."
+            case "$PKG_TYPE" in
+                apt)
+                    SETUP_CMD="DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y --no-install-recommends sudo nano curl git tree ca-certificates && rm -rf /var/lib/apt/lists/*"
+                    ;;
+                dnf)
+                    SETUP_CMD="dnf install -y sudo nano curl git tree || yum install -y sudo nano curl git"
+                    ;;
+                zypper)
+                    SETUP_CMD="zypper --non-interactive refresh && zypper --non-interactive install sudo nano curl git tree"
+                    ;;
+                pacman)
+                    SETUP_CMD="pacman -Syu --noconfirm sudo nano curl git tree"
+                    ;;
+                apk)
+                    SETUP_CMD="apk update && apk add --no-cache bash sudo nano curl git tree"
+                    ;;
+                xbps)
+                    SETUP_CMD="xbps-install -Syu && xbps-install -y bash sudo nano curl git tree"
+                    ;;
+                none)
+                    SETUP_CMD="true"
+                    ;;
+            esac
+
+            docker build -t "$CUSTOM_IMAGE" - <<EOF
+FROM ${BASE_IMAGE}
+RUN ${SETUP_CMD}
+RUN mkdir -p /var/run/unixdev-switch && printf '%s\n' \
+  '#!/bin/sh' \
+  'printf "[WARNING] This will wipe the saved UnixDev container and all changes. Continue? [y/N]: "' \
+  'read -r ans' \
+  'case "\$ans" in' \
+  '  [yY]|[yY][eE][sS])' \
+  '    echo "[INFO] Wiping current UnixDev container and opening distro switcher..."' \
+  '    touch /var/run/unixdev-switch/requested' \
+  '    exit 0' \
+  '    ;;' \
+  '  *)' \
+  '    echo "[INFO] Switch cancelled."' \
+  '    exit 0' \
+  '    ;;' \
+  'esac' \
+  > /usr/local/bin/devswitch && chmod +x /usr/local/bin/devswitch
+WORKDIR /root
+EOF
+        fi
+
+        echo "[INFO] Launching $CHOICE container..."
+        echo "[INFO] Type 'exit' to save & leave, or 'devswitch' inside the shell to wipe & pick a new distro."
+
+        if [ "$PKG_TYPE" = "none" ]; then
+            SHELL_CMD="sh -i"
+        else
+            SHELL_CMD="bash --rcfile /etc/profile -i"
+        fi
+
+        docker run -it \
+            --name "$CONTAINER_NAME" \
+            --hostname "unixdev-${SAFE_TAG}" \
+            --workdir /root \
+            -e "PS1=dev> " \
+            "$CUSTOM_IMAGE" \
+            $SHELL_CMD || true
+    fi
+
+    # Check marker after container exits (works on stopped containers)
+    if docker cp "${CONTAINER_NAME}:/var/run/unixdev-switch/requested" "$SWITCH_FILE" &> /dev/null; then
+        echo "[INFO] Removing saved container ($CONTAINER_NAME)..."
+        docker rm -f "$CONTAINER_NAME" &> /dev/null || true
+    else
+        echo "[INFO] Container state saved! Run this script again anytime to resume where you left off."
+        break
+    fi
+done
