@@ -29,17 +29,15 @@ select_distro() {
 
 select_host_networking() {
     local current="${1:-false}"
-    local default_no=""
+    local -a args=(--title "UnixDev Setup - Host Networking")
+
     if [ "$current" != "true" ]; then
-        default_no="--defaultno"
+        args+=(--defaultno)
     fi
 
-    if whiptail --title "UnixDev Setup - Host Networking" $default_no \
-        --yesno "Enable host networking (--network host) by default for UnixDev containers?" 10 70; then
-        printf 'true\n'
-    else
-        printf 'false\n'
-    fi
+    whiptail "${args[@]}" \
+        --yesno "Enable host networking (--network host) by default for UnixDev containers?" 10 70 \
+        < /dev/tty > /dev/tty 2>&1
 }
 
 select_apt_packages() {
@@ -73,7 +71,13 @@ main() {
     local distro host_net packages
 
     distro=$(select_distro "Debian") || { echo "[INFO] Setup cancelled."; exit 1; }
-    host_net=$(select_host_networking "false") || { echo "[INFO] Setup cancelled."; exit 1; }
+
+    if select_host_networking "false"; then
+        host_net="true"
+    else
+        host_net="false"
+    fi
+
     packages=$(select_apt_packages "sudo nano curl git tree ca-certificates") || { echo "[INFO] Setup cancelled."; exit 1; }
 
     write_config "$distro" "$host_net" "$packages"

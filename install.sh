@@ -2,7 +2,7 @@
 set -euo pipefail
 
 REPO_API="https://api.github.com/repos/concordservices/unixdev/contents/scripts"
-INSTALL_DIR="/usr/local/bin"
+INSTALL_DIR="/usr/bin"
 
 if [ "$(id -u)" -ne 0 ]; then
     SUDO="sudo"

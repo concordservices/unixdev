@@ -1,0 +1,3 @@
+#!/bin/bash
+echo "Are you sure you want to uninstall UnixDev? (y/N):"
+read response
