@@ -1,3 +1,77 @@
 #!/bin/bash
-echo "Are you sure you want to uninstall UnixDev? (y/N):"
-read response
+set -euo pipefail
+
+CONTAINER_NAME="unixdev-active"
+CONFIG_DIR="/usr/bin/unixdev-pri"
+INSTALL_DIR="/usr/bin"
+SCRIPTS=(
+    "devinit"
+    "devswitch"
+    "devsetup"
+    "devconfig"
+    "devuninstall"
+)
+
+if [ "$(id -u)" -ne 0 ]; then
+    SUDO="sudo"
+else
+    SUDO=""
+fi
+
+confirm_uninstall() {
+    local msg="This will permanently remove:\n- Container: ${CONTAINER_NAME}\n- All unixdev-* Docker images\n- Config: ${CONFIG_DIR}\n- Scripts: ${SCRIPTS[*]}\n\nContinue with uninstall?"
+
+    if command -v whiptail >/dev/null 2>&1 && [ -t 0 ] && [ -t 1 ]; then
+        whiptail --title "UnixDev Uninstall" --defaultno \
+            --yesno "$msg" 14 70 < /dev/tty > /dev/tty 2>&1
+    else
+        printf '[WARNING] This will permanently remove UnixDev (%s, unixdev-* images, %s, and scripts).\n' \
+            "$CONTAINER_NAME" "$CONFIG_DIR"
+        printf 'Continue? [y/N]: '
+        read -r ans
+        case "$ans" in
+            [yY]|[yY][eE][sS]) return 0 ;;
+            *) return 1 ;;
+        esac
+    fi
+}
+
+if ! confirm_uninstall; then
+    echo "[INFO] Uninstall cancelled."
+    exit 0
+fi
+
+echo "[INFO] Uninstalling UnixDev..."
+
+# Remove active container and unixdev-* images if Docker is available
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    if docker container inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
+        echo "[INFO] Removing container: $CONTAINER_NAME"
+        docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
+    fi
+
+    mapfile -t IMAGES < <(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep '^unixdev-' || true)
+    if [ "${#IMAGES[@]}" -gt 0 ]; then
+        echo "[INFO] Removing UnixDev Docker images..."
+        docker rmi -f "${IMAGES[@]}" >/dev/null 2>&1 || true
+    fi
+else
+    echo "[WARNING] Docker is not available or not running; skipping container/image cleanup."
+fi
+
+# Remove config directory
+if [ -d "$CONFIG_DIR" ]; then
+    echo "[INFO] Removing config directory: $CONFIG_DIR"
+    $SUDO rm -rf "$CONFIG_DIR"
+fi
+
+# Remove installed scripts
+for script in "${SCRIPTS[@]}"; do
+    target="${INSTALL_DIR}/${script}"
+    if [ -e "$target" ]; then
+        echo "[INFO] Removing $target"
+        $SUDO rm -f "$target"
+    fi
+done
+
+echo "[INFO] UnixDev has been uninstalled."

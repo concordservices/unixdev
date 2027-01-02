@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-CONFIG_DIR="/usr/local/bin/unixdev-pri"
+CONFIG_DIR="/usr/bin/unixdev-pri"
 CONFIG_FILE="${CONFIG_DIR}/unixdev.conf"
 
 if ! command -v whiptail >/dev/null 2>&1; then

@@ -3,6 +3,7 @@ set -euo pipefail
 
 REPO_API="https://api.github.com/repos/concordservices/unixdev/contents/scripts"
 INSTALL_DIR="/usr/bin"
+CONFIG_DIR="/usr/bin/unixdev-pri"
 
 if [ "$(id -u)" -ne 0 ]; then
     SUDO="sudo"
@@ -24,7 +25,6 @@ for tool in curl python3; do
     fi
 done
 
-# Ensure INSTALL_DIR is on PATH
 case ":$PATH:" in
     *":$INSTALL_DIR:"*) ;;
     *)
@@ -54,7 +54,6 @@ with open(sys.argv[2], "w", encoding="utf-8") as out:
         url = item.get("download_url")
         if not url:
             continue
-        # Grab .sh scripts or extensionless script files
         if name.endswith(".sh") or "." not in name:
             cmd_name = name[:-3] if name.endswith(".sh") else name
             out.write(f"{cmd_name}\t{url}\n")
@@ -64,6 +63,8 @@ if [ ! -s "$TMP_DIR/downloads.tsv" ]; then
     echo "[ERROR] No scripts found in unixdev/scripts."
     exit 1
 fi
+
+$SUDO mkdir -p "$CONFIG_DIR"
 
 while IFS=$'\t' read -r cmd_name raw_url; do
     tmp_script="$TMP_DIR/$cmd_name"

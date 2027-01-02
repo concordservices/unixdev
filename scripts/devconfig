@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-CONFIG_DIR="/usr/local/bin/unixdev-pri"
+CONFIG_DIR="/usr/bin/unixdev-pri"
 CONFIG_FILE="${CONFIG_DIR}/unixdev.conf"
 
 DEFAULT_DISTRO="Debian"
@@ -38,17 +38,15 @@ select_distro() {
 }
 
 select_host_networking() {
-    local default_no=""
+    local -a args=(--title "UnixDev Config - Host Networking")
+
     if [ "$HOST_NETWORKING" != "true" ]; then
-        default_no="--defaultno"
+        args+=(--defaultno)
     fi
 
-    if whiptail --title "UnixDev Config - Host Networking" $default_no \
-        --yesno "Enable host networking (--network host) for UnixDev containers?" 10 70; then
-        printf 'true\n'
-    else
-        printf 'false\n'
-    fi
+    whiptail "${args[@]}" \
+        --yesno "Enable host networking (--network host) for UnixDev containers?" 10 70 \
+        < /dev/tty > /dev/tty 2>&1
 }
 
 select_apt_packages() {
@@ -93,7 +91,11 @@ main() {
                 DEFAULT_DISTRO=$(select_distro) || true
                 ;;
             2)
-                HOST_NETWORKING=$(select_host_networking) || true
+                if select_host_networking; then
+                    HOST_NETWORKING="true"
+                else
+                    HOST_NETWORKING="false"
+                fi
                 ;;
             3)
                 APT_PACKAGES=$(select_apt_packages) || true

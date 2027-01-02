@@ -1,6 +1,18 @@
 #!/bin/bash
 set -euo pipefail
 
+CONFIG_DIR="/usr/bin/unixdev-pri"
+CONFIG_FILE="${CONFIG_DIR}/unixdev.conf"
+
+DEFAULT_DISTRO=""
+HOST_NETWORKING="false"
+APT_PACKAGES="sudo nano curl git tree ca-certificates"
+
+if [ -f "$CONFIG_FILE" ]; then
+    # shellcheck disable=SC1090
+    source "$CONFIG_FILE"
+fi
+
 echo "[INFO] Loading components..."
 echo "[INFO] Username set to ${USER:-unknown}"
 echo "Welcome to UnixDev!"
@@ -16,7 +28,7 @@ if ! docker info &> /dev/null; then
 fi
 
 if ! command -v whiptail &> /dev/null; then
-    sudo apt install -y whiptail
+    echo "[ERROR] whiptail is not installed. Run: sudo apt install -y whiptail"
     exit 1
 fi
 
@@ -24,6 +36,7 @@ CONTAINER_NAME="unixdev-active"
 STATE_DIR=$(mktemp -d /tmp/unixdev-state.XXXXXX)
 SWITCH_FILE="$STATE_DIR/switch_requested"
 CURRENT_IMAGE=""
+FIRST_RUN=true
 
 cleanup() {
     rm -rf "$STATE_DIR"
@@ -31,7 +44,9 @@ cleanup() {
 trap cleanup EXIT
 
 select_distro() {
+    local default_item="${DEFAULT_DISTRO:-Debian}"
     CHOICE=$(whiptail --title "UnixDev Container Launcher" \
+        --default-item "$default_item" \
         --menu "Use Up/Down arrow keys to choose a Linux distro and press Enter:" 24 76 15 \
         "Debian" "Official Debian stable container" \
         "Ubuntu" "Official Ubuntu LTS container" \
@@ -186,14 +201,22 @@ while true; do
     if docker container inspect "$CONTAINER_NAME" &> /dev/null; then
         SAVED_IMAGE=$(docker inspect --format='{{.Config.Image}}' "$CONTAINER_NAME")
         CURRENT_IMAGE="$SAVED_IMAGE"
+        FIRST_RUN=false
         echo "[INFO] Found saved UnixDev container ($SAVED_IMAGE). Resuming..."
         echo "[INFO] Type 'exit' to save & leave, or 'devswitch' inside the shell to wipe & pick a new distro."
 
         docker start -ai "$CONTAINER_NAME" || true
     else
-        if ! select_distro; then
-            echo "[INFO] Selection cancelled. Exiting UnixDev."
-            exit 0
+        if [ "$FIRST_RUN" = true ] && [ -n "$DEFAULT_DISTRO" ]; then
+            CHOICE="$DEFAULT_DISTRO"
+            FIRST_RUN=false
+            echo "[INFO] Using default distro from config: $CHOICE"
+        else
+            FIRST_RUN=false
+            if ! select_distro; then
+                echo "[INFO] Selection cancelled. Exiting UnixDev."
+                exit 0
+            fi
         fi
 
         if [ -n "$CURRENT_IMAGE" ]; then
@@ -212,7 +235,7 @@ while true; do
             echo "[INFO] Setting up $CHOICE: Pulling and preloading tools..."
             case "$PKG_TYPE" in
                 apt)
-                    SETUP_CMD="DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y --no-install-recommends sudo nano curl git tree ca-certificates && rm -rf /var/lib/apt/lists/*"
+                    SETUP_CMD="DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y --no-install-recommends ${APT_PACKAGES} && rm -rf /var/lib/apt/lists/*"
                     ;;
                 dnf)
                     SETUP_CMD="dnf install -y sudo nano curl git tree || yum install -y sudo nano curl git"
@@ -245,14 +268,14 @@ RUN mkdir -p /var/run/unixdev-switch && printf '%s\n' \
   '  [yY]|[yY][eE][sS])' \
   '    echo "[INFO] Wiping current UnixDev container and opening distro switcher..."' \
   '    touch /var/run/unixdev-switch/requested' \
-  '    exit 0' \
+  '    kill -HUP \$PPID 2>/dev/null || kill -TERM \$PPID 2>/dev/null || exit 0' \
   '    ;;' \
   '  *)' \
   '    echo "[INFO] Switch cancelled."' \
   '    exit 0' \
   '    ;;' \
   'esac' \
-  > /usr/local/bin/devswitch && chmod +x /usr/local/bin/devswitch
+  > /usr/bin/devswitch && chmod +x /usr/bin/devswitch
 WORKDIR /root
 EOF
         fi
@@ -266,13 +289,18 @@ EOF
             SHELL_CMD="bash --rcfile /etc/profile -i"
         fi
 
-        docker run -it \
-            --name "$CONTAINER_NAME" \
-            --hostname "unixdev-${SAFE_TAG}" \
-            --workdir /root \
-            -e "PS1=dev> " \
-            "$CUSTOM_IMAGE" \
-            $SHELL_CMD || true
+        DOCKER_ARGS=(
+            -it
+            --name "$CONTAINER_NAME"
+            --hostname "unixdev-${SAFE_TAG}"
+            --workdir /root
+            -e "PS1=dev> "
+        )
+        if [ "$HOST_NETWORKING" = "true" ]; then
+            DOCKER_ARGS+=(--network host)
+        fi
+
+        docker run "${DOCKER_ARGS[@]}" "$CUSTOM_IMAGE" $SHELL_CMD || true
     fi
 
     # Check marker after container exits (works on stopped containers)
